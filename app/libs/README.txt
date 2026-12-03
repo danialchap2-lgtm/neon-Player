@@ -1,0 +1,1 @@
+Place Apple's official shazamkit-android-release.aar in this folder after downloading it from https://developer.apple.com/shazamkit/android/ . The SDK is distributed manually by Apple and is not fetched from Maven Central.
