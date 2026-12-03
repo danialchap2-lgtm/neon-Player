@@ -119,6 +119,7 @@ private val blue = Color(0xFF168BFF)
     var isPlaying by remember { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
+    var audioSessionId by remember { mutableIntStateOf(PlaybackService.audioSessionId) }
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("neon", Context.MODE_PRIVATE) }
     LaunchedEffect(Unit) {
@@ -136,7 +137,7 @@ private val blue = Color(0xFF168BFF)
                 if (uri.isNotBlank()) current = Track(uri, md?.title?.toString() ?: "Unknown", md?.artist?.toString() ?: "Unknown", uri, player.duration.coerceAtLeast(0))
             }
         })
-        while (true) { position = player.currentPosition.coerceAtLeast(0); duration = player.duration.coerceAtLeast(0); delay(400) }
+        while (true) { position = player.currentPosition.coerceAtLeast(0); duration = player.duration.coerceAtLeast(0); audioSessionId = PlaybackService.audioSessionId; delay(400) }
     }
     fun saveLists() { prefs.edit().putStringSet("favorites", favorites).putString("recent", recent.joinToString("|")).putString("playlist", playlist.joinToString("|")).putString("shazam_history", shazamHistory.joinToString("\n")).apply() }
     fun play(track: Track) {
@@ -168,7 +169,7 @@ private val blue = Color(0xFF168BFF)
                 "Folders" -> FolderScreen(tracks, onPlay={play(it)})
                 "Lyrics" -> LyricsScreen(current, lyricLines, lyricText, translatedLyrics, position, isTranslating, onSeek={ player.seekTo(it) }, onTranslate={ isTranslating=true; scope.launch { translateLyrics(lyricLines.joinToString("\n") { it.text }.ifBlank { lyricText }) { translatedLyrics=it; isTranslating=false } } }, onSearch={ t,a -> scope.launch { fetchLyrics(Track("manual",t,a,"",0)) { l,p -> lyricLines=l;lyricText=p;translatedLyrics="" } } })
                 "Shazam" -> ShazamScreen(shazamHistory, status, identifyBusy, onStart={ if (identifyToken.isBlank()) status="ابتدا کلید AudD را در تنظیمات وارد کن." else if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){micPermission.launch(Manifest.permission.RECORD_AUDIO);status="مجوز میکروفون لازم است؛ دوباره تلاش کن."} else { identifyBusy=true; status="در حال ضبط و تشخیص…"; scope.launch { val result = recognizeWithAudD(context, identifyToken); identifyBusy=false; status=result; if(result.startsWith("♫")){ shazamHistory=(listOf(result)+shazamHistory).distinct().take(100); saveLists() } } } })
-                "Equalizer" -> EqualizerScreen(player.audioSessionId)
+                "Equalizer" -> EqualizerScreen(audioSessionId)
                 "Playlists" -> LibraryScreen(tracks.filter { playlist.contains(it.id) }, favorites, recent, counts, playlist, onPlay={play(it)}, onFavorite={ favorites=favorites+it.id;saveLists() }, onAdd={})
                 "Settings" -> SettingsScreen(identifyToken, onTokenChange={ identifyToken=it; prefs.edit().putString("audd_token",it.trim()).apply() })
             }
@@ -228,7 +229,7 @@ private val blue = Color(0xFF168BFF)
 }
 @Composable private fun ShazamScreen(history:List<String>,status:String,busy:Boolean,onStart:()->Unit){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally){Text("NEON IDENTIFY",fontSize=24.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(40.dp));Box(Modifier.size(170.dp).clip(CircleShape).background(Brush.radialGradient(listOf(purple,Color(0xFF211044),bg))).border(2.dp,purple,CircleShape).clickable(enabled=!busy){onStart()},contentAlignment=Alignment.Center){if(busy) CircularProgressIndicator(color=Color.White) else Icon(Icons.Default.GraphicEq,null,tint=Color.White,modifier=Modifier.size(85.dp))};Text("برای شناسایی، دکمه را بزن و ۸ ثانیه صبر کن",modifier=Modifier.padding(20.dp));Text(status,color=Color.Gray,fontSize=12.sp);Text("IDENTIFICATION HISTORY",modifier=Modifier.align(Alignment.Start).padding(top=25.dp),color=purple,fontWeight=FontWeight.Bold);history.forEach{Text(it,Modifier.fillMaxWidth().padding(10.dp).background(panel,RoundedCornerShape(10.dp)).padding(12.dp))}} }
 @Composable private fun EqualizerScreen(audioSessionId:Int){
-    var enabled by remember{mutableStateOf(true)}; var preset by remember{mutableStateOf("Normal")}; var bass by remember{mutableFloatStateOf(0f)}; var reverb by remember{mutableFloatStateOf(0)}; val bands= remember(audioSessionId){ mutableStateListOf(0f,0f,0f,0f,0f) }; var error by remember{mutableStateOf("")}
+    var enabled by remember{mutableStateOf(true)}; var preset by remember{mutableStateOf("Normal")}; var bass by remember{mutableFloatStateOf(0f)}; var reverb by remember{mutableIntStateOf(0)}; val bands= remember(audioSessionId){ mutableStateListOf(0f,0f,0f,0f,0f) }; var error by remember{mutableStateOf("")}
     val eq= remember(audioSessionId){ try { if(audioSessionId>0) Equalizer(0,audioSessionId).apply{enabled=true} else null } catch(e:Exception){error=e.message?:"Equalizer unavailable";null} }
     val bb= remember(audioSessionId){ try { if(audioSessionId>0) BassBoost(0,audioSessionId) else null }catch(_:Exception){null} }
     DisposableEffect(eq,bb){onDispose{try{eq?.release();bb?.release()}catch(_:Exception){}}}
@@ -238,6 +239,18 @@ private val blue = Color(0xFF168BFF)
 @Composable private fun SettingsScreen(token:String,onTokenChange:(String)->Unit){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){Text("SETTINGS",fontSize=24.sp,fontWeight=FontWeight.Bold);Text("AudD API token (required for song recognition)",color=purple,modifier=Modifier.padding(top=16.dp));var key by remember(token){mutableStateOf(token)};OutlinedTextField(value=key,onValueChange={key=it;onTokenChange(it)},modifier=Modifier.fillMaxWidth(),label={Text("Paste AudD token")},singleLine=true);Text("Create a free token at dashboard.audd.io. Keep it private.",color=Color.Gray,fontSize=11.sp);listOf("Dark neon theme","Gapless playback","Auto play","Sleep timer","Audio focus","About NEON MUSIC").forEach{var on by remember{mutableStateOf(true)};Row(Modifier.fillMaxWidth().padding(vertical=8.dp).background(panel,RoundedCornerShape(12.dp)).padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text(it,Modifier.weight(1f));Switch(on,{on=it})}}} }
 @Composable private fun MiniPlayer(t:Track,playing:Boolean,onToggle:()->Unit,onOpen:()->Unit){Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Color(0xFF171329)).clickable{onOpen()}.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Album,null,tint=purple,modifier=Modifier.size(34.dp));Column(Modifier.weight(1f).padding(start=8.dp)){Text(t.title,maxLines=1);Text(t.artist,color=Color.Gray,fontSize=11.sp)};IconButton(onClick=onToggle){Icon(if(playing)Icons.Default.Pause else Icons.Default.PlayArrow,null,tint=Color.White)}}}
 
+private fun writeLeInt(out: DataOutputStream, value: Int) {
+    out.writeByte(value and 0xff)
+    out.writeByte((value ushr 8) and 0xff)
+    out.writeByte((value ushr 16) and 0xff)
+    out.writeByte((value ushr 24) and 0xff)
+}
+
+private fun writeLeShort(out: DataOutputStream, value: Int) {
+    out.writeByte(value and 0xff)
+    out.writeByte((value ushr 8) and 0xff)
+}
+
 private suspend fun recognizeWithAudD(context:Context, token:String):String = withContext(Dispatchers.IO) {
     val sampleRate=44100; val seconds=8; val minBuffer=AudioRecord.getMinBufferSize(sampleRate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(4096)
     val recorder=AudioRecord(MediaRecorder.AudioSource.MIC,sampleRate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,minBuffer*2)
@@ -246,7 +259,7 @@ private suspend fun recognizeWithAudD(context:Context, token:String):String = wi
         val pcm=ByteArrayOutputStream(); val buf=ByteArray(minBuffer); recorder.startRecording(); val end=System.currentTimeMillis()+seconds*1000L
         while(System.currentTimeMillis()<end){val n=recorder.read(buf,0,buf.size);if(n>0)pcm.write(buf,0,n)}
         recorder.stop(); val raw=pcm.toByteArray(); val wav=ByteArrayOutputStream(); val out=DataOutputStream(wav); val dataSize=raw.size
-        out.writeBytes("RIFF");out.writeInt(Integer.reverseBytes(36+dataSize));out.writeBytes("WAVEfmt ");out.writeInt(Integer.reverseBytes(16));out.writeShort(Short.reverseBytes(1));out.writeShort(Short.reverseBytes(1));out.writeInt(Integer.reverseBytes(sampleRate));out.writeInt(Integer.reverseBytes(sampleRate*2));out.writeShort(Short.reverseBytes(2));out.writeShort(Short.reverseBytes(16));out.writeBytes("data");out.writeInt(Integer.reverseBytes(dataSize));out.write(raw);out.flush()
+        out.writeBytes("RIFF"); writeLeInt(out, 36 + dataSize); out.writeBytes("WAVEfmt "); writeLeInt(out, 16); writeLeShort(out, 1); writeLeShort(out, 1); writeLeInt(out, sampleRate); writeLeInt(out, sampleRate * 2); writeLeShort(out, 2); writeLeShort(out, 16); out.writeBytes("data"); writeLeInt(out, dataSize); out.write(raw); out.flush()
         val body=MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("api_token",token).addFormDataPart("return","apple_music,spotify").addFormDataPart("file","neon-capture.wav",wav.toByteArray().toRequestBody("audio/wav".toMediaType())).build()
         val response=OkHttpClient().newCall(Request.Builder().url("https://api.audd.io/").post(body).build()).execute(); val json=JSONObject(response.body?.string().orEmpty()); val result=json.optJSONObject("result")
         if(json.optString("status")!="success" || result==null) "آهنگی شناسایی نشد؛ دوباره در محیط کم‌صداتر امتحان کن." else "♫ ${result.optString("title")} — ${result.optString("artist")}"
